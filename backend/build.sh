@@ -16,4 +16,7 @@ python manage.py migrate --no-input
 echo "Synchronizing EV stations and highway corridor network..."
 python manage.py seed_highway_stations || true
 
+echo "Synchronizing demo mechanics for Emergency section..."
+python manage.py seed_mechanics || true
+
 echo "Build completed successfully!"

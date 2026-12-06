@@ -3,14 +3,19 @@ Seed Mechanics Data — Emergency Section
 ========================================
 Run: python manage.py seed_mechanics
 
-Creates 12 realistic EV mechanics with GPS coordinates spread across
-a city (Bhopal, MP as example). These show on the Emergency → Mechanics
-map on the user's home page.
+Synchronizes 7 demo EV mechanics (curated from the original Bhopal demo set)
+covering all 5 specializations (battery, charger, general, motor, tyre) and
+links the primary demo mechanic account (`mechanic1` / `password123`) so both
+the driver Emergency page and the Mechanic Dashboard can be demonstrated.
 """
 
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
+from django.db import transaction
+
 from core.models import Mechanic
 
+User = get_user_model()
 
 MECHANICS = [
     {
@@ -79,17 +84,17 @@ MECHANICS = [
         "review_count": 42,
     },
     {
-        "name": "Manoj Charger Experts",
-        "phone": "+91 99887 76655",
-        "specialization": "charger",
-        "location_text": "Karond, Bhopal",
-        "latitude": 23.2780,
-        "longitude": 77.4010,
-        "experience_years": 3,
-        "service_cost": 400,
-        "is_available": True,
-        "rating": 4.4,
-        "review_count": 18,
+        "name": "Deepak Tyre & EV",
+        "phone": "+91 80123 45678",
+        "specialization": "tyre",
+        "location_text": "Govindpura, Bhopal",
+        "latitude": 23.2700,
+        "longitude": 77.4600,
+        "experience_years": 9,
+        "service_cost": 610,
+        "is_available": False,
+        "rating": 4.3,
+        "review_count": 31,
     },
     {
         "name": "Ram EV Service",
@@ -104,92 +109,70 @@ MECHANICS = [
         "rating": 4.5,
         "review_count": 27,
     },
-    {
-        "name": "Deepak Tyre & EV",
-        "phone": "+91 80123 45678",
-        "specialization": "tyre",
-        "location_text": "Govindpura, Bhopal",
-        "latitude": 23.2700,
-        "longitude": 77.4600,
-        "experience_years": 9,
-        "service_cost": 610,
-        "is_available": False,
-        "rating": 4.3,
-        "review_count": 31,
-    },
-    {
-        "name": "Sanjay Motor Tech",
-        "phone": "+91 70987 65432",
-        "specialization": "motor",
-        "location_text": "Bhopal Junction Area",
-        "latitude": 23.2630,
-        "longitude": 77.4120,
-        "experience_years": 12,
-        "service_cost": 720,
-        "is_available": True,
-        "rating": 4.9,
-        "review_count": 67,
-    },
-    {
-        "name": "Amit Quick Fix EV",
-        "phone": "+91 60876 54321",
-        "specialization": "general",
-        "location_text": "Misrod, Bhopal",
-        "latitude": 23.1750,
-        "longitude": 77.4900,
-        "experience_years": 2,
-        "service_cost": 360,
-        "is_available": True,
-        "rating": 4.1,
-        "review_count": 9,
-    },
-    {
-        "name": "Hari Battery & Charger",
-        "phone": "+91 88776 65544",
-        "specialization": "battery",
-        "location_text": "Berasia Road, Bhopal",
-        "latitude": 23.3100,
-        "longitude": 77.4300,
-        "experience_years": 6,
-        "service_cost": 590,
-        "is_available": True,
-        "rating": 4.6,
-        "review_count": 23,
-    },
-    {
-        "name": "Vinod EV Emergency",
-        "phone": "+91 77665 54433",
-        "specialization": "charger",
-        "location_text": "Bairagarh, Bhopal",
-        "latitude": 23.2900,
-        "longitude": 77.3800,
-        "experience_years": 5,
-        "service_cost": 510,
-        "is_available": True,
-        "rating": 4.5,
-        "review_count": 19,
-    },
+]
+
+# Extra demo records from the earlier 12-mechanic seed to trim when keeping 7
+RETIRED_DEMO_MECHANICS = [
+    "Manoj Charger Experts",
+    "Sanjay Motor Tech",
+    "Amit Quick Fix EV",
+    "Hari Battery & Charger",
+    "Vinod EV Emergency",
 ]
 
 
 class Command(BaseCommand):
-    help = "Seeds 12 demo mechanics for the Emergency section"
+    help = "Seeds 7 curated demo mechanics for the Emergency & Mechanic section"
 
+    @transaction.atomic
     def handle(self, *args, **kwargs):
+        # Remove extra earlier demo mechanics that aren't linked to a real user account
+        pruned, _ = Mechanic.objects.filter(
+            name__in=RETIRED_DEMO_MECHANICS,
+            user__isnull=True,
+        ).delete()
+
+        # Ensure demo mechanic login exists (mechanic1 / password123)
+        mech_user, _ = User.objects.get_or_create(
+            username="mechanic1",
+            defaults={
+                "email": "mechanic1@evapp.com",
+                "role": "mechanic",
+                "phone": "+919876543210",
+                "first_name": "Rajesh",
+                "last_name": "Kumar",
+            },
+        )
+        mech_user.set_password("password123")
+        mech_user.is_active = True
+        mech_user.role = "mechanic"
+        mech_user.save()
+
+        has_mech1_profile = Mechanic.objects.filter(user=mech_user).exists()
         created = 0
-        skipped = 0
-        for data in MECHANICS:
-            obj, was_created = Mechanic.objects.get_or_create(
-                name=data["name"],
-                defaults=data,
-            )
-            if was_created:
-                created += 1
+        updated = 0
+        for idx, data in enumerate(MECHANICS):
+            defaults = dict(data)
+            if idx == 0 and not has_mech1_profile:
+                defaults["user"] = mech_user
+
+            existing = Mechanic.objects.filter(name=data["name"]).first()
+            if existing:
+                if idx == 0 and existing.user is None and not has_mech1_profile:
+                    existing.user = mech_user
+                    has_mech1_profile = True
+                for field, value in data.items():
+                    setattr(existing, field, value)
+                existing.save()
+                updated += 1
             else:
-                skipped += 1
+                Mechanic.objects.create(**defaults)
+                if idx == 0 and "user" in defaults:
+                    has_mech1_profile = True
+                created += 1
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Mechanics seeded: {created} created, {skipped} already existed."
+                f"Mechanics synchronized: {created} created, {updated} updated, {pruned} extra demo entries removed."
             )
         )
